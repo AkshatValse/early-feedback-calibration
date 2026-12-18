@@ -1,0 +1,47 @@
+{
+  "created": "2026-10-22T17:56:18Z",
+  "run_id": "build_dataset/20261022T175618Z_seed0",
+  "git": {
+    "sha": "e4d09fef2a5a2e68a915c873f4667338499ecc0e",
+    "dirty": false
+  },
+  "path": "data/processed/test/test.parquet",
+  "sha256": "80e74fc8389d02f72b9fc5e8d3f92b52599f8062a0c06881e298234901642df4",
+  "bytes": 6263457,
+  "n_rows": 35040,
+  "n_rows_per_symbol": {
+    "BTCUSDT": 17520,
+    "ETHUSDT": 17520
+  },
+  "columns": [
+    "symbol",
+    "bar_id",
+    "close_time",
+    "rv_1h",
+    "rv_6h",
+    "rv_24h",
+    "rv_7d",
+    "har_d",
+    "har_w",
+    "har_m",
+    "ret_1h",
+    "absret_1h",
+    "logvol_1h",
+    "log_rv_1h",
+    "hour_of_day",
+    "day_of_week",
+    "n_missing_lookback_7d",
+    "y_12",
+    "void_12",
+    "log_y_12",
+    "y_72",
+    "void_72",
+    "log_y_72",
+    "y_288",
+    "void_288",
+    "log_y_288",
+    "split"
+  ],
+  "config_sha256": "fb1ef58e8b77b84ef1fdf1abd25397594d6acdb9fb3759dbffde283d3ce909a9",
+  "note": "sealed: only scripts/final_eval.py may read this file (CLAUDE.md rule 1)"
+}

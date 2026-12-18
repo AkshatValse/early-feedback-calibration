@@ -1,0 +1,11 @@
+seed: 0
+assets: [BTCUSDT, ETHUSDT]
+bar_minutes: 5
+origin_stride_bars: 12          # hourly origins
+horizons_bars: [12, 72, 288]    # 1h (negative control), 6h and 24h (both primary; ADR-002)
+levels: [0.90, 0.95]
+splits:
+  train: ["2020-01-01", "2022-12-31"]
+  val:   ["2023-01-01", "2023-12-31"]
+  test:  ["2024-01-01", "2025-12-31"]   # sealed
+purge_crossing_targets: true

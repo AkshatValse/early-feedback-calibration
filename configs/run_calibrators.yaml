@@ -1,0 +1,162 @@
+# Phase 3 real-data online runner (docs/phase_plan.md 3.4-3.5): scripts/run_calibrators.py + src/evf/real_runner.py.
+# One *panel* = (symbol, horizon, level, base model+seed); one *cell* = panel x calibrator configuration.
+# Every cell walks the 5-minute bars of bars_train then bars_val (per symbol), issues a bound at every origin with a
+# finite base bound b, and is scored on the VALIDATION origins only (warm start through train, protocol "Data use").
+# alpha = 1 - level; K = ceil(H / stride) - 1; windows are K-dependent, W = K + window_offset (ADR-004).
+#
+# The default grid is the Phase 2 MAIN-run grid (configs/sim_study_main.yaml: kappa = 2, tau in {0, 0.02}, bake-off
+# budget 6) so that the real-data selection applies the rule that the simulation settled. `--profile full` swaps in
+# the full Phase 2 grid of configs/sim_study.yaml (kappa in {1, 2}, tau in {0, 0.01, 0.02}, budget 12).
+# tests/test_real_runner.py asserts that the grids below equal those two files.
+
+seed: 0                           # bootstrap streams only: the calibrators and AcMCP are deterministic
+stride: 12                        # hourly origins on 5-minute bars (configs/base.yaml origin_stride_bars)
+horizons: [12, 72, 288]           # K = 0 (negative control), 5, 23
+levels: [0.90, 0.95]
+symbols: [BTCUSDT, ETHUSDT]       # one calibrator state per symbol (pooled state is an open design question)
+eval_origins: own                 # own: every base is scored on the val origins where ITS b is finite;
+                                  # common: only origins where every base given on the command line has a finite b
+
+calibrators:                      # expanded by evf.sim_runner.calibrator_grid (merged with bakeoff.eta_none)
+  arms:
+    - {integrator: delayed, correction: none}
+    - {integrator: when_known, correction: none}
+    - {integrator: delayed, correction: resolved}
+    - {integrator: delayed, correction: naive}
+    - {integrator: delayed, correction: gated}
+    - {integrator: when_known, correction: gated}
+    - {integrator: delayed, correction: gated_resolved}
+    - {integrator: when_known, correction: gated_resolved}
+    - {integrator: delayed, correction: expected}
+    - {integrator: when_known, correction: expected}
+    - {integrator: when_known, correction: none, use_early: false}            # negative-control twins
+    - {integrator: when_known, correction: gated, use_early: false}
+    - {integrator: when_known, correction: gated_resolved, use_early: false}
+    - {integrator: when_known, correction: expected, use_early: false}
+  eta: [0.01, 0.02, 0.05]
+  window_offset: [24, 72]         # W = K + offset
+  kappa: [2.0]
+  tau: [0.0, 0.02]                # gated families only
+  deadband: [hard, soft]          # gated families only; soft == hard at tau = 0 and is skipped there
+  cmax: 0.5
+  soft_at_tau0: false
+
+bakeoff:                          # ADR-004 bake-off: equal tuning budget per family (CLAUDE.md rule 4)
+  budget: 6                       # window families: eta (3) x window_offset (2) x kappa (1) = 6 configurations
+  families: [delayed/none, when_known/none, delayed/resolved, delayed/naive, delayed/gated, when_known/gated,
+             delayed/gated_resolved, when_known/gated_resolved, delayed/expected, when_known/expected]
+  restrict: {tau: [0.0], deadband: [hard]}    # gated families enter at the hard dead-band with tau = 0 only
+  eta_none: [0.005, 0.01, 0.02, 0.03, 0.05, 0.1]   # 'none' families: eta is their only factor -> a 6-point grid
+  coverage_tol: 0.01              # validation criterion: min mean log quantile score s.t. |exc - alpha| <= tol,
+  event_set: fwd24h_k4            # ties broken by excess misses after the up events of this set (ADR-005 primary;
+                                  # the Phase 2 bake-off used expost_k2)
+
+baselines:                        # multi-step conformal baselines of evf.acmcp (conformalForecast 0.2.0 port)
+  budget: 6                       # == bakeoff.budget: the same number of configurations per family (rule 4)
+  acmcp:
+    lr: [0.01, 0.03, 0.1]         # the tracker step is lr x (max - min of the error window): 0.1 is the package default,
+                                  # 0.01 is the closest package setting to the paper's 0.01 x Bhat [UNVERIFIED: equal
+                                  # only if Bhat is the error range, docs/literature.md section 7]; the grid spans both
+    ki_scale: [0.5, 1.0]          # KI = ki_scale * max |error| over the finite TRAIN errors (the package default
+                                  # max|ERROR| over ALL rows looks ahead, so it is not used)
+  mpi:                            # pid(scorecast = FALSE): same trackers + saturated integrator, no scorecaster
+    lr: [0.01, 0.03, 0.1]
+    ki_scale: [0.5, 1.0]
+  macp:                           # acp(symmetric = FALSE): multi-step ACI on the empirical error quantiles
+    gamma: [0.002, 0.005, 0.01, 0.02, 0.05, 0.1]     # 0.005 is the package default
+  rolling_quantile:               # rolling empirical quantile calibrator (phase_plan 3.4): offset = the (1 - alpha)
+    window: [72, 168, 336, 504, 720, 1008]   # quantile of the last W RESOLVED residuals log Y - b (hourly rows)
+  base: true                      # also report the raw base bound (offset 0): a reference with no free parameter
+  ncal: 500                       # package default 10 with rolling = FALSE; see `rolling`
+  rolling: true                   # COST-DRIVEN DEVIATION from the package default (rolling = FALSE): the scorecaster's
+                                  # CSS-ML MA fit and MACP's quantile sort run on the last `ncal` hourly errors, not on
+                                  # all ~35,000 (an expanding MA(5) fit is ~0.3 s per row). Set rolling: false to run
+                                  # the package default at the price of hours per panel.
+  delta: 0.01                     # Csat = default_csat(Tg, delta)
+  ma_method: CSS-ML
+  scorecast: auto                 # auto | full | ma_only | off. full = MA(h-1) mean averaged with the regression on the
+                                  # shorter-horizon scorecasts (needs base predictions at horizons 12 j, j = 1..h);
+                                  # ma_only = the MA half only (h-step errors only; regression disabled); off = MPI.
+                                  # auto: full if the parquet holds every 12 j and h <= ma_order_cap + 1, else ma_only if
+                                  # h <= ma_order_cap + 1, else off (the MA(h-1) fit costs ~0.15 s per row at h = 24)
+  ma_order_cap: 5
+  reference_eta: 0.02             # eta of the delayed/none reference used for the H1 contrast of the baseline arms
+
+metrics:
+  L: 72                           # post-event window in origins (protocol item 4)
+  d8_window_none: 24              # D8 window for arms without a window correction
+  bootstrap: {n_boot: 2000, block: 168, ci_level: 0.95}   # block bootstrap over origins (D5); H1 resamples EVENTS
+  recover: {tol: 0.0417, window: 24, max_origins: 720, two_sided: false}   # tol = 1/24; one-sided headline, *_2s = two-sided
+  min_events_for_ci: 5            # the event-level CI is suppressed below this many complete events (protocol)
+
+events:                           # event sets on the real bars (ADR-005); sets are evaluated on events at or after the
+  median_days: 30                 # first val origin, using the train bars only for the detector's trailing windows
+  expost_k: [2, 3]                # evf.metrics.shift_events (the pre-registered ex-post detector); down events of
+  down_set: expost_k2             # `down_set` drive the post_down segment of D4
+  forward_k: [4, 3]               # evaluation-only forward-24h label (look-ahead; identical for every method)
+  forward_bars: 288
+  multibar_k: [4]                 # also report fwd24h_k<k>_mb: the events not driven by one 5-minute bar (ADR-005 risk)
+  single_bar_share: 0.5           # single-bar-driven = the largest 5-minute increment carries more than this share of the
+                                  # forward-window RV
+  min_separation_bars: 864        # same-kind events at least L x stride bars apart; also the cluster gap (ADR-005)
+  primary: fwd24h_k4              # the set copied to the unsuffixed H1 columns
+
+store:                            # per-forecast parquet (the rows of one cell: val origins only)
+  forecasts: headline             # all | headline | none
+  splits: [val]
+  headline:                       # window-correction subset kept in forecasts.parquet in a full run
+    eta: [0.02]
+    window_offset: [24, 72]
+    kappa: [2.0]
+    tau: [0.0]
+    deadband: [hard]
+  headline_baselines:             # baseline configurations kept (the rest only in summary.csv)
+    acmcp: {lr: [0.1], ki_scale: [1.0]}
+    mpi: {lr: [0.1], ki_scale: [1.0]}
+    macp: {gamma: [0.005]}
+    rolling: {window: [336]}      # keyed by the method name (the rolling empirical quantile)
+    base: {}
+
+profiles:
+  full:                           # the full Phase 2 grid (configs/sim_study.yaml): 456 configurations per panel
+    calibrators: {kappa: [1.0, 2.0], tau: [0.0, 0.01, 0.02]}
+    bakeoff:
+      budget: 12
+      eta_none: [0.005, 0.0075, 0.01, 0.015, 0.02, 0.03, 0.04, 0.05, 0.07, 0.1, 0.15, 0.2]
+    baselines:
+      budget: 12
+      acmcp: {lr: [0.005, 0.01, 0.02, 0.05, 0.1, 0.2], ki_scale: [0.5, 1.0]}
+      mpi: {lr: [0.005, 0.01, 0.02, 0.05, 0.1, 0.2], ki_scale: [0.5, 1.0]}
+      macp: {gamma: [0.001, 0.002, 0.003, 0.005, 0.0075, 0.01, 0.015, 0.02, 0.03, 0.05, 0.075, 0.1]}
+      rolling_quantile: {window: [24, 48, 72, 120, 168, 240, 336, 504, 720, 1008, 1440, 2016]}
+
+quick:                            # --quick: one symbol, H = 72, level 0.90, eta 0.02, offset 24, two arms + their
+  symbols: [BTCUSDT]              # use_early = False twins, the first ~2000 val origins; the warm start is cut to the
+  horizons: [72]                  # last 4000 train origins (about 5.5 months) so that AcMCP's scorecaster stays fast
+  levels: [0.90]
+  quick_limits: {max_val_origins: 2000, warm_start_origins: 4000}
+  calibrators:
+    arms:
+      - {integrator: delayed, correction: none}
+      - {integrator: when_known, correction: none, use_early: false}
+      - {integrator: when_known, correction: gated}
+      - {integrator: when_known, correction: gated, use_early: false}
+    eta: [0.02]
+    window_offset: [24]
+    kappa: [2.0]
+    tau: [0.0]
+    deadband: [hard]
+  bakeoff:
+    budget: 1
+    families: [delayed/none, when_known/gated]
+    eta_none: [0.02]
+  baselines:
+    budget: 1
+    acmcp: {lr: [0.1], ki_scale: [1.0]}
+    mpi: {lr: [0.1], ki_scale: [1.0]}
+    macp: {gamma: [0.005]}
+    rolling_quantile: {window: [168]}
+    ncal: 168
+  metrics:
+    bootstrap: {n_boot: 500}
+  store: {forecasts: all}

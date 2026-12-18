@@ -1,0 +1,278 @@
+# Phase 2 MAIN run grid (2026-10-21): identical to configs/sim_study.yaml except the calibrator grid is
+# reduced to kappa = 2 (the pilot's value) and tau in {0, 0.02}, giving 147 instead of 429 configurations
+# (about 2 h on 10 workers instead of ~6 h). The null study and power estimate use the full grid.
+sim:
+  bars_per_day: 288
+  innovation: t5
+  sigma2_calm: 1.0e-06
+  garch_a: 0.05
+  garch_b: 0.93
+  burnin_bars: 2000
+n_days: 365
+n_seeds: 5
+stride: 12
+horizons:
+- 12
+- 72
+- 288
+levels:
+- 0.9
+- 0.95
+dgps:
+- none
+- step_up
+- step_down
+- jumps
+- slow_drift
+- heavy
+bases:
+- oracle
+- const
+- fitted_pre_shift
+- lagged_rv
+regimes:
+  common:
+    post_window_bars: 864
+  none: {}
+  step_up:
+    n_bursts: null
+    burst_mult: 4.0
+    burst_days:
+    - 1.0
+    - 3.0
+    gap_days:
+    - 35.0
+    - 55.0
+  step_down:
+    plateau_start_days: 40.0
+    plateau_days: 40.0
+    plateau_mult: 4.0
+  jumps:
+    n_jumps: 4
+    jump_mult: 1000.0
+    jump_mode: variance
+  slow_drift:
+    drift_start_days: 30.0
+    drift_days: 28.0
+    drift_hold_days: 14.0
+    drift_mult: 4.0
+  heavy:
+    heavy_dof: 3.0
+  step_up_hp:                     # robustness (methods review m9): step_up bursts on a high-persistence GARCH
+    family: step_up               # (a + b = 0.998); defined here, opt in by adding step_up_hp to `dgps`
+    sim:
+      garch_a: 0.05
+      garch_b: 0.948
+    n_bursts: null
+    burst_mult: 4.0
+    burst_days:
+    - 1.0
+    - 3.0
+    gap_days:
+    - 35.0
+    - 55.0
+origins:
+  fit_days: 20.0
+  burnin_days: 10.0
+base_params:
+  oracle:
+    n_mc: 400
+    clairvoyant: true
+  const:
+    mult: 1.5
+  fitted_pre_shift: {}
+  lagged_rv:
+    lookback_bars: 288
+    quantile_mult: 1.5
+calibrators:
+  arms:
+  - integrator: delayed
+    correction: none
+  - integrator: when_known
+    correction: none
+  - integrator: delayed
+    correction: resolved
+  - integrator: delayed
+    correction: naive
+  - integrator: delayed
+    correction: gated
+  - integrator: when_known
+    correction: gated
+  - integrator: delayed
+    correction: gated_resolved
+  - integrator: when_known
+    correction: gated_resolved
+  - integrator: delayed
+    correction: expected
+  - integrator: when_known
+    correction: expected
+  - integrator: when_known
+    correction: none
+    use_early: false
+  - integrator: when_known
+    correction: gated
+    use_early: false
+  - integrator: when_known
+    correction: gated_resolved
+    use_early: false
+  - integrator: when_known
+    correction: expected
+    use_early: false
+  eta:
+  - 0.01
+  - 0.02
+  - 0.05
+  window_offset:
+  - 24
+  - 72
+  kappa:
+  - 2.0
+  tau:
+  - 0.0
+  - 0.02
+  deadband:
+  - hard
+  - soft
+  cmax: 0.5
+  soft_at_tau0: false
+metrics:
+  L: 72
+  d8_window_none: 24
+  bootstrap:
+    n_boot: 2000
+    block: 168
+    ci_level: 0.95
+  recover:
+    tol: 0.0417   # 1/24: one lattice step of the trailing-24-origin rate (protocol item 4)
+    window: 24
+    max_origins: 720
+    two_sided: false              # one-sided (recovery from excess misses, H1 direction); *_2s = two-sided
+bakeoff:                          # ADR-004 bake-off, equal budget per family (CLAUDE.md rule 4): with kappa = 2
+  budget: 6                       # the window families have eta (3) x window_offset (2) = 6 configurations each
+  families:                       # (gated families at the hard dead-band, tau = 0); the 'none' families get a
+  - delayed/none                  # 6-point eta grid. Applied by scripts/select_rule.py.
+  - when_known/none
+  - delayed/resolved
+  - delayed/naive
+  - delayed/gated
+  - when_known/gated
+  - delayed/gated_resolved
+  - when_known/gated_resolved
+  - delayed/expected
+  - when_known/expected
+  restrict:
+    tau:
+    - 0.0
+    deadband:
+    - hard
+  eta_none:
+  - 0.005
+  - 0.01
+  - 0.02
+  - 0.03
+  - 0.05
+  - 0.1
+  coverage_tol: 0.01
+  event_set: expost_k2
+store_forecasts: headline
+headline:
+  eta:
+  - 0.02
+  window_offset:
+  - 24
+  - 72
+  kappa:
+  - 2.0
+  tau:
+  - 0.0
+  deadband:
+  - hard
+figures:
+  dgp: step_up
+  base: fitted_pre_shift
+  horizon: 72
+  level: 0.9
+  ours:
+    integrator: when_known
+    correction: gated
+    eta: 0.02
+    window_offset: 24
+    kappa: 2.0
+    tau: 0.0
+    deadband: hard
+null_study:
+  dgp: none
+  base: oracle
+  horizons:
+  - 72
+  - 288
+  window_offset:                  # methods review m7: 19 gives W = 24 at K = 5 (the phase0_review M0 fixed-W setting)
+  - 19
+  - 24
+  - 72
+power:
+  dgp: step_up
+  base: fitted_pre_shift
+  n_days: 730
+  n_seeds: 5
+  horizons:
+  - 72
+  - 288
+  k_mult:
+  - 2.0
+  - 3.0
+  median_days: 30
+  n_tests: 12
+  power: 0.8
+  alpha_family: 0.05
+  ours:
+    integrator: when_known
+    correction: gated
+    eta: 0.02
+    window_offset: 24
+    kappa: 2.0
+    tau: 0.0
+    deadband: hard
+quick:
+  n_days: 210
+  n_seeds: 1
+  horizons:
+  - 12
+  - 72
+  dgps:
+  - step_up
+  - step_down
+  bases:
+  - oracle
+  - fitted_pre_shift
+  calibrators:
+    eta:
+    - 0.02
+    window_offset:
+    - 24
+    kappa:
+    - 2.0
+    tau:
+    - 0.0
+    deadband:
+    - hard
+  bakeoff:
+    budget: 1
+    eta_none:
+    - 0.02
+  metrics:
+    bootstrap:
+      n_boot: 500
+  store_forecasts: all
+  null_study:
+    horizons:
+    - 72
+    - 288
+    window_offset:
+    - 19
+    - 24
+  power:
+    n_days: 730
+    n_seeds: 1
+    horizons:
+    - 72

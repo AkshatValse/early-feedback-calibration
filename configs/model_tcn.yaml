@@ -1,0 +1,26 @@
+# Pooled dilated causal TCN base forecaster (src/evf/tcn.py; docs/phase_plan.md task 3.2).
+# Gate decision Q10: hourly-aggregated inputs, base model fixed after 2022, one shared trunk.
+lookback_bars: 2016      # 7 days of 5-min bars = 168 hourly steps (lookback_bars / step_stride_bars)
+step_stride_bars: 12     # hourly origins: step j back is the same symbol's origin row at bar_id - 12 j
+step_features: [log_rv_1h, ret_1h, absret_1h, logvol_1h]          # per-step inputs, standardised with scaler.json
+static_log_features: [rv_6h, rv_24h, rv_7d, har_d, har_w, har_m]  # log-transformed, standardised on train rows
+channels: [32, 32, 32, 32]
+kernel_size: 3
+dilations: [1, 3, 9, 27]  # one per block; two convs per block => receptive field 1 + 2*2*40 = 161 of 168 steps
+dropout: 0.1
+head_hidden: 64           # hidden layer between [trunk output | static features] and the quantile read-outs (0 = linear)
+input_clip: 10.0          # standardised step features clipped at +-10 (train has |z| up to 31); null = off
+target: log_cumulative_variance
+loss: pinball             # sum over (horizon, level) of mean pinball loss on log_y_H, non-void finite rows only
+quantiles: [0.90, 0.95]   # horizons come from configs/base.yaml (horizons_bars)
+monotone_quantiles: true # enforce q95 >= q90 (e.g. predict q90 + softplus gap)
+optimizer: {name: adamw, lr: 1.0e-3, weight_decay: 1.0e-4}
+batch_size: 256
+eval_batch_size: 1024
+max_epochs: 50
+early_stopping: {metric: val_pinball, patience: 5, min_delta: 0.0}
+seeds: [0, 1, 2]
+# ADR-001: b clipped to [q_lo - margin, q_hi + margin] of train log_y_H (per horizon), recorded in meta.json
+b_clip: {lo_quantile: 0.0001, hi_quantile: 0.9999, margin: 1.0}
+# --quick smoke settings (scripts/train_tcn.py --quick)
+quick: {epochs: 2, max_train_rows: 3000, max_val_rows: 1000, channels: [8, 8], dilations: [1, 3]}

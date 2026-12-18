@@ -1,0 +1,139 @@
+# Phase 2 simulation study (docs/phase_plan.md 2.6, 2.8, 2.9): DGP x base x calibrator x K x level x seed.
+# Shared by scripts/sim_study.py, scripts/null_study.py and scripts/power_estimate.py (each reads the
+# sections it needs and records the resolved config in results/<run_id>/meta.json).
+# Windows are K-dependent: W = K + window_offset (ADR-004). alpha = 1 - level.
+
+sim:                              # evf.sim.SimConfig fields (seed and n_days are set by the scripts)
+  bars_per_day: 288
+  innovation: t5
+  sigma2_calm: 1.0e-6
+  garch_a: 0.05
+  garch_b: 0.93
+  burnin_bars: 2000
+
+n_days: 365                       # one simulated year per seed (step_up fill mode: ~7 bursts / year)
+n_seeds: 5                        # seeds = --seed, --seed + 1, ...
+stride: 12                        # hourly origins on 5-minute bars
+horizons: [12, 72, 288]           # K = 0 (negative control), 5, 23
+levels: [0.90, 0.95]
+dgps: [none, step_up, step_down, jumps, slow_drift, heavy, step_up_hp]
+bases: [oracle, const, fitted_pre_shift, lagged_rv]
+
+regimes:                          # evf.sim.RegimeSpec overrides per DGP entry (lists become tuples); an entry may
+  common: {post_window_bars: 864}                 # 72 hourly origins = the protocol's L
+  none: {}                        # also carry `family` (the evf.sim family it builds on) and `sim` (SimConfig overrides)
+  step_up: {n_bursts: null, burst_mult: 4.0, burst_days: [1.0, 3.0], gap_days: [35.0, 55.0]}
+  step_down: {plateau_start_days: 40.0, plateau_days: 40.0, plateau_mult: 4.0}
+  jumps: {n_jumps: 4, jump_mult: 1000.0, jump_mode: variance}
+  slow_drift: {drift_start_days: 30.0, drift_days: 28.0, drift_hold_days: 14.0, drift_mult: 4.0}
+  heavy: {heavy_dof: 3.0}
+  step_up_hp:                     # robustness (methods review m9): step_up bursts on a high-persistence GARCH,
+    family: step_up               # a + b = 0.998 (variance half-life ~ 29 h instead of ~ 3 h at 0.98)
+    sim: {garch_a: 0.05, garch_b: 0.948}
+    n_bursts: null
+    burst_mult: 4.0
+    burst_days: [1.0, 3.0]
+    gap_days: [35.0, 55.0]
+
+origins:
+  fit_days: 20.0                  # pre-shift fit period for fitted_pre_shift; origins start at its end
+  burnin_days: 10.0               # calibrator warm-up excluded from the summary metrics (in_eval = False)
+
+base_params:
+  oracle: {n_mc: 400, clairvoyant: true}
+  const: {mult: 1.5}              # log(1.5 * sigma2_calm * H), the pilot's misspecified constant
+  fitted_pre_shift: {}
+  lagged_rv: {lookback_bars: 288, quantile_mult: 1.5}
+
+calibrators:                      # expanded by evf.sim_runner.calibrator_grid (429 configurations)
+  arms:
+    - {integrator: delayed, correction: none}
+    - {integrator: when_known, correction: none}
+    - {integrator: delayed, correction: resolved}
+    - {integrator: delayed, correction: naive}
+    - {integrator: delayed, correction: gated}
+    - {integrator: when_known, correction: gated}
+    - {integrator: delayed, correction: gated_resolved}
+    - {integrator: when_known, correction: gated_resolved}
+    - {integrator: delayed, correction: expected}
+    - {integrator: when_known, correction: expected}
+    - {integrator: when_known, correction: none, use_early: false}            # negative-control twins
+    - {integrator: when_known, correction: gated, use_early: false}
+    - {integrator: when_known, correction: gated_resolved, use_early: false}
+    - {integrator: when_known, correction: expected, use_early: false}
+  eta: [0.01, 0.02, 0.05]
+  window_offset: [24, 72]         # W = K + offset
+  kappa: [1.0, 2.0]
+  tau: [0.0, 0.01, 0.02]          # gated families only
+  deadband: [hard, soft]          # gated families only; soft == hard at tau = 0 and is skipped there
+  cmax: 0.5
+  soft_at_tau0: false
+
+metrics:
+  L: 72                           # post-shift window in origins (protocol item 4)
+  d8_window_none: 24              # D8 window for arms without a window correction
+  bootstrap: {n_boot: 2000, block: 168, ci_level: 0.95}   # block bootstrap over origins (D5, D9); the H1 CI
+                                                          # resamples EVENTS with the same n_boot / ci_level
+  recover: {tol: 0.0417, window: 24, max_origins: 720, two_sided: false}   # tol = 1/24, one lattice step of the trailing-24-origin rate (protocol item 4); one-sided
+                                  # exceedance back within tol of alpha; one-sided (from EXCESS misses, the H1
+                                  # direction) is the headline, the two-sided variant is reported as *_2s
+
+bakeoff:                          # ADR-004 bake-off: equal tuning budget per family (CLAUDE.md rule 4), applied
+  budget: 12                      # by scripts/select_rule.py; evf.sim_runner.family_sizes checks the counts
+  families: [delayed/none, when_known/none, delayed/resolved, delayed/naive, delayed/gated, when_known/gated,
+             delayed/gated_resolved, when_known/gated_resolved, delayed/expected, when_known/expected]
+  restrict: {tau: [0.0], deadband: [hard]}   # window families: eta x window_offset x kappa = 12; the gated
+                                  # families enter the hard dead-band at tau = 0 only (tau > 0 / soft stay in
+                                  # the grid as the M0 robustness sweep, excluded from the selection)
+  eta_none: [0.005, 0.0075, 0.01, 0.015, 0.02, 0.03, 0.04, 0.05, 0.07, 0.1, 0.15, 0.2]   # 'none' families:
+                                  # eta is their only factor, so they get a 12-point eta grid (run in addition)
+  coverage_tol: 0.01              # validation criterion: min mean log quantile score s.t. |exc - alpha| <= tol,
+  event_set: expost_k2            # ties broken by excess misses after the up events of this ex-post event set
+
+store_forecasts: headline         # all | headline | none  (per-forecast rows kept in forecasts.parquet)
+headline:                         # the subset whose per-forecast rows are stored in a full run
+  eta: [0.02]
+  window_offset: [24, 72]
+  kappa: [2.0]
+  tau: [0.0]
+  deadband: [hard]
+
+figures:                          # which cell the figures are drawn from (first seed; falls back if absent)
+  dgp: step_up
+  base: fitted_pre_shift
+  horizon: 72
+  level: 0.90
+  ours: {integrator: when_known, correction: gated, eta: 0.02, window_offset: 24, kappa: 2.0, tau: 0.0, deadband: hard}
+
+null_study:                       # scripts/null_study.py (phase_plan 2.8): shift-free DGP, oracle base
+  dgp: none
+  base: oracle
+  horizons: [72, 288]
+  window_offset: [19, 24, 72]     # replaces calibrators.window_offset for the null study; 19 gives W = 24 at K = 5
+                                  # (the fixed-W setting of phase0_review M0; methods review m7)
+
+power:                            # scripts/power_estimate.py (phase_plan 2.9)
+  dgp: step_up
+  base: fitted_pre_shift
+  n_days: 730                     # two simulated years per seed
+  n_seeds: 5
+  horizons: [72, 288]
+  k_mult: [2.0, 3.0]              # protocol shift definition: trailing 24h RV > k x trailing 30-day median
+  median_days: 30
+  n_tests: 12                     # Holm family: H1-H3 x {6h, 24h} x {0.90, 0.95}
+  power: 0.80
+  alpha_family: 0.05
+  ours: {integrator: when_known, correction: gated, eta: 0.02, window_offset: 24, kappa: 2.0, tau: 0.0, deadband: hard}
+
+quick:                            # --quick overrides, deep-merged over the sections above (smoke run, a few minutes)
+  n_days: 210                     # ~60k bars
+  n_seeds: 1
+  horizons: [12, 72]
+  dgps: [step_up, step_down]
+  bases: [oracle, fitted_pre_shift]
+  calibrators: {eta: [0.02], window_offset: [24], kappa: [2.0], tau: [0.0], deadband: [hard]}
+  bakeoff: {budget: 1, eta_none: [0.02]}          # one configuration per family in the smoke run
+  metrics: {bootstrap: {n_boot: 500}}
+  store_forecasts: all
+  null_study: {horizons: [72, 288], window_offset: [19, 24]}
+  power: {n_days: 730, n_seeds: 1, horizons: [72]}

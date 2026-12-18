@@ -1,0 +1,9 @@
+# Validation-only tuning grids. Equal grid size per family is enforced at Phase 4 (CLAUDE.md rule 4).
+# Windows are K-dependent (ADR-004): W = K + offset, K = ceil(H/stride) - 1, so that the window always holds
+# `offset` resolved forecasts; the old fixed W in {24, 72} left one resolved forecast at 24h.
+delayed_aci:     {eta: [0.005, 0.01, 0.02, 0.05]}
+when_known:      {eta: [0.005, 0.01, 0.02, 0.05]}
+gated:           {eta: [0.01, 0.02], window_offset: [24, 72], kappa: [1.0, 2.0], tau: [0.0, 0.01, 0.02], deadband: [hard, soft], cmax: [0.5]}
+gated_resolved:  {eta: [0.01, 0.02], window_offset: [24, 72], kappa: [1.0, 2.0], tau: [0.0, 0.01, 0.02], deadband: [hard, soft], cmax: [0.5]}
+expected:        {eta: [0.01, 0.02], window_offset: [24, 72], kappa: [1.0, 2.0], cmax: [0.5]}
+acmcp:           {}   # fill from the reference implementation's parameters (docs/literature.md §7)
